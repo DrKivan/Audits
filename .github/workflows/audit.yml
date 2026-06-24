@@ -1,0 +1,65 @@
+name: Auditoria Estatica
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
+jobs:
+  audit:
+    name: Auditoría IEEE 1028
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Restaurar dependencias .NET
+        run: dotnet restore DemoAuditApp/DemoAuditApp.csproj
+
+      - name: Verificar paquete Microsoft.CodeAnalysis.NetAnalyzers
+        run: |
+          cd DemoAuditApp
+          dotnet add package Microsoft.CodeAnalysis.NetAnalyzers --version 8.0.0 || true
+
+      - name: Ejecutar auditoría estática (IEEE 1028)
+        id: audit
+        run: python audit-script.py
+        continue-on-error: false
+
+      - name: Subir reporte de auditoría como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-report
+          path: audit-report.md
+          retention-days: 30
+
+      - name: Comentar el reporte en el PR
+        if: github.event_name == 'pull_request' && always()
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: audit-report
+          path: audit-report.md
+
+      - name: Frenar el job si la auditoría falló
+        if: ${{ steps.audit.outcome == 'failure' }}
+        run: |
+          echo "::error::Auditoría estática fallida. Ver hallazgos en audit-report.md"
+          exit 1
